@@ -3,7 +3,7 @@
 [![CI](https://github.com/lostwood-games/lorehub-dialogue-player-godot/actions/workflows/ci.yml/badge.svg)](https://github.com/lostwood-games/lorehub-dialogue-player-godot/actions/workflows/ci.yml)
 
 Play dialogues written in [LoreHub](https://lorehub.app) in Godot 4.3 and later. The addon reads LoreHub's
-[Export Schema v2](https://lorehub.app/documentation/dialogue-schema-api/export-schema-v2) (2.0 to 2.2) and follows the same rules as the player in LoreHub: nodes,
+[Export Schema v2](https://lorehub.app/documentation/dialogue-schema-api/export-schema-v2) (2.0 to 2.3) and follows the same rules as the player in LoreHub: nodes,
 options, links with conditions (all or any one), return to options, boolean, number, text list and document variables,
 played and selected state, node meta data and connected documents. It also plays a whole story along its Route
 Planner map: from the game start through route scopes, forks and hubs to the END.
@@ -50,6 +50,8 @@ It starts at the story's game start, goes from dialogue to dialogue along the li
 scopes from their open starts and leaves them through END. In a hub (a scope with two or more starts) the player picks
 a start, and a dialogue with no open link out comes back to the hub. Variables, played nodes and selected options
 carry over between dialogues, and `get_state()` / `set_state()` save the whole route.
+The story finishes at the game end set in LoreHub (Export Schema 2.3): the top level's END, or the END of the route
+scope you chose, which then ends the game instead of leaving the scope.
 
 ## Sample project
 
@@ -70,7 +72,7 @@ godot --headless --path . -s res://tests/run_tests.gd
 ## Versions
 
 The addon's version follows the OSF schema version; 0.1.0 is the first build. It reads LoreHub's Export Schema 2.x
-JSON (2.0 to 2.2) today and refuses a file from an unknown major schema version with an error that says to update the addon.
+JSON (2.0 to 2.3) today and refuses a file from an unknown major schema version with an error that says to update the addon.
 
 ## Releasing
 

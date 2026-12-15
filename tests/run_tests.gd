@@ -468,3 +468,69 @@ func test_story_starts_from_a_dialogue() -> void:
 	check_eq(log.events, [D_EPILOGUE], "starts at a dialogue")
 	runner.runner.advance()
 	check(log.finished, "and ends at the top level's END")
+
+
+# --- Export Schema 2.3: the game end ---
+
+# The story/ folder, with the Game resource of a 2.3 export that ends the game at [param game_end].
+func story_ending_at(game_end: String) -> Dictionary:
+	var sources: Array = []
+	for path in ["act-i/chapter-1/intro.json", "act-i/chapter-1/help-the-farmer.json", "act-i/chapter-1/ride-on.json",
+			"act-i/the-tavern/barkeep.json", "act-i/the-tavern/bard.json", "act-i/the-tavern/ghost.json", "epilogue.json"]:
+		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/story/" + path))
+		data.apiVersion = "2.3.0"
+		for resource in data.resources:
+			if resource.type == "@lorehub/game":
+				resource.apiVersion = "1.1.0"
+				resource.end = game_end
+		sources.append(data)
+	var log := {"events": [], "routes": [], "finished": 0}
+	var runner := StoryRunner.new(Story.from_sources(sources))
+	runner.dialogue_started.connect(func(id, _name): log.events.append(id))
+	runner.route_choices_presented.connect(func(choices): log.routes.append(choices))
+	runner.story_finished.connect(func(): log.finished += 1)
+	log.runner = runner
+	return log
+
+
+func test_game_end_is_read() -> void:
+	check_eq(Story.load_folder("res://tests/story").get_game_end(), "end", "2.2 exports end at the top level's END")
+	check_eq(Dialogue.load_from_file("res://tests/story/epilogue.json").get_game_end(), "end", "a dialogue too")
+	var runner: StoryRunner = story_ending_at(S_CH1 + "/end").runner
+	check_eq(runner.story.get_game_end(), S_CH1 + "/end", "the game end of a 2.3 export")
+	check_eq(story_ending_at("end").runner.story.get_game_end(), "end", "the top level's END")
+
+
+func test_game_end_in_a_scope_finishes_the_story() -> void:
+	var log := story_ending_at(S_CH1 + "/end")
+	var runner: StoryRunner = log.runner
+	runner.start()
+	runner.runner.advance()
+	runner.choose_route_id(D_FORK_B)
+	runner.runner.advance()
+	check_eq(log.finished, 1, "Chapter 1's END is the game end: the story finishes")
+	check_eq(log.routes.size(), 1, "the tavern hub never opens")
+	check(not runner.is_running(), "not running")
+
+
+func test_game_end_of_an_outer_scope() -> void:
+	var log := story_ending_at(S_ACT + "/end")
+	var runner: StoryRunner = log.runner
+	runner.start()
+	runner.runner.advance()
+	runner.choose_route_id(D_FORK_A)
+	runner.runner.advance()
+	check_eq(log.finished, 0, "Chapter 1's END only leaves the chapter")
+	runner.choose_route(log.routes[1][1])
+	runner.runner.advance()
+	check_eq(log.events[-1], D_BARD, "the bard")
+	check_eq(log.finished, 1, "leaving the act through its END finishes the game")
+	check(not log.events.has(D_EPILOGUE), "the epilogue after the act never plays")
+
+
+func test_game_end_at_the_top_level() -> void:
+	var log := story_ending_at("end")
+	var runner: StoryRunner = log.runner
+	runner.start(D_EPILOGUE)
+	runner.runner.advance()
+	check_eq(log.finished, 1, "the top level's END ends the story once")

@@ -20,6 +20,7 @@ var _scopes := {}  # "scope/<guid>" -> route scope resource
 var _map := {}  # route map resource
 var _map_version := ""
 var _game_start := ""
+var _game_end := "end"
 var _cached_id := ""
 var _cached: _Dialogue
 
@@ -55,6 +56,12 @@ func has_route_map() -> bool:
 ## dialogue.
 func get_game_start() -> String:
 	return _game_start
+
+
+## Where the game ends: [code]"end"[/code] (the top level's END, also for exports older than schema 2.3) or
+## [code]"scope/<guid>/end"[/code], the END of one route scope. Reaching it finishes the story.
+func get_game_end() -> String:
+	return _game_end
 
 
 ## Typed ids of every dialogue, [code]"dialogue/<guid>"[/code].
@@ -195,6 +202,7 @@ func _add(dialogue: _Dialogue, source: Variant) -> void:
 		_scopes = dialogue.get_route_scopes()
 		_map_version = version
 		_game_start = dialogue.get_game_start()
+		_game_end = dialogue.get_game_end()
 
 
 static func _newer(a: String, b: String) -> bool:

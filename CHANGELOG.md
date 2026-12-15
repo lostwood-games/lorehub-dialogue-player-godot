@@ -3,6 +3,15 @@
 All notable changes to LoreHub Dialogue Player for Godot. The version follows the OSF schema version. Each release
 copies its section into the GitHub release notes and the Godot Asset Store changelog.
 
+## 0.3.0
+
+Reads LoreHub's Export Schema 2.3.
+
+- **Game end.** `LoreHubStory.get_game_end()` and `LoreHubDialogue.get_game_end()` read the Game resource's `end`
+  (Game 1.1): `"end"`, the top level's END, or `"scope/<guid>/end"`, one route scope's END. `LoreHubStoryRunner` fires
+  `story_finished` when the route reaches that END instead of leaving the scope; any other END still only leaves its
+  scope. Exports older than 2.3 end at the top level's END as before.
+
 ## 0.2.1
 
 Reads LoreHub's Export Schema 2.0, 2.1 and 2.2.
