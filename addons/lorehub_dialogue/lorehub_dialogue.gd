@@ -1,7 +1,7 @@
 @tool
 class_name LoreHubDialogue
 extends Resource
-## A dialogue exported from LoreHub (Export Schema v2).
+## A dialogue exported from LoreHub (Export Schema v2, 2.0 to 2.2).
 ##
 ## Put the [code].json[/code] file from LoreHub's Export button in your project and pass it to [LoreHubRunner]:
 ## Godot loads [code].json[/code] files as [JSON] resources and packs them into exported games. [method from_source]
@@ -15,22 +15,30 @@ const SCHEMA_TYPE := "@lorehub/export-schema"
 const NODE_PLAYED_KIND := "stateData.isNodePlayed"
 const OPTION_SELECTED_KIND := "stateData.isOptionSelected"
 
+## Typed ids on route maps (Route Scope v1, Route Map v1.1): the top level's START, a scope's or the top level's END.
+const ROUTE_START := "start"
+const ROUTE_END := "end"
+
 ## The export JSON as parsed. Kept as data so the resource saves and loads like any other.
 @export var data: Dictionary = {}
 
 var _indexed := false
 var _dialogue_id := ""
 var _dialogue_name := ""
+var _scope_id := ""
 var _start_node_id := ""
 var _nodes := {}  # short id -> node resource
 var _node_order: Array[String] = []
 var _options := {}  # short id -> option resource
 var _links_from := {}  # short id of the source -> Array of link resources, in export order
 var _content := {}  # node short id -> content array
-var _documents := {}  # document id -> name
+var _documents := {}  # document id -> document resource
 var _variables := {}  # variable id -> variable resource
 var _variable_ids := {}  # variable name -> variable id
 var _meta_schema := {}  # meta schema id -> meta schema resource
+var _route_scopes := {}  # "scope/<id>" -> route scope resource
+var _route_map := {}  # the route map resource, empty before schema 2.1
+var _game := {}  # the game resource, empty before schema 2.2
 
 
 ## Parses an export. Returns null and pushes an error when the text is not a LoreHub Export Schema v2.
@@ -116,6 +124,18 @@ func get_dialogue_name() -> String:
 	return _dialogue_name
 
 
+## The schema version of the file, such as [code]"2.2.0"[/code].
+func get_schema_version() -> String:
+	return str(data.get("apiVersion", ""))
+
+
+## Typed id of the route scope the dialogue is in, [code]"scope/<guid>"[/code]. Empty when it is in no scope (it is
+## then on the route map's top level) or the export is older than schema 2.1.
+func get_scope_id() -> String:
+	_ensure_index()
+	return _scope_id
+
+
 ## Short id of the first node, empty when the dialogue has no start link.
 func get_start_node_id() -> String:
 	_ensure_index()
@@ -169,7 +189,20 @@ func get_node_content(node_id: String) -> Array:
 
 func get_document_name(document_id: String) -> String:
 	_ensure_index()
-	return _documents.get(document_id, "")
+	return str(_documents.get(document_id, {}).get("name", ""))
+
+
+## The document resource (Document v1.1): [code]name[/code], and when exported [code]template[/code],
+## [code]templateId[/code], [code]parentId[/code] and [code]fields[/code]. Empty when the export has no such document.
+func get_document(document_id: String) -> Dictionary:
+	_ensure_index()
+	return _documents.get(document_id, {})
+
+
+## Ids of the documents in the node's Connected documents (Dialogue Node v2.1), sorted. Empty when it has none.
+func get_node_connected_documents(node_id: String) -> PackedStringArray:
+	_ensure_index()
+	return PackedStringArray(_nodes.get(short_id(node_id), {}).get("connectedDocumentIds", []))
 
 
 ## Variable resources by id.
@@ -188,6 +221,40 @@ func get_meta_schema(meta_schema_id: String) -> Dictionary:
 	return _meta_schema.get(meta_schema_id, {})
 
 
+## True when the export has the story's route map (schema 2.1 and later).
+func has_route_map() -> bool:
+	_ensure_index()
+	return not _route_map.is_empty()
+
+
+## The Route Map resource: the top level's [code]children[/code] and [code]links[/code]. Empty before schema 2.1.
+func get_route_map() -> Dictionary:
+	_ensure_index()
+	return _route_map
+
+
+## Every Route Scope resource of the story by its typed id, [code]"scope/<guid>"[/code].
+func get_route_scopes() -> Dictionary:
+	_ensure_index()
+	return _route_scopes
+
+
+## The Game resource (schema 2.2): the story's [code]id[/code], [code]"game/<guid>"[/code], and [code]start[/code].
+## Empty when the export has none.
+func get_game() -> Dictionary:
+	_ensure_index()
+	return _game
+
+
+## Where the game begins (schema 2.2): [code]"dialogue/<guid>"[/code], [code]"scope/<guid>/start/<guid>"[/code] or
+## [code]"start"[/code], the top level's START. Read from the Game resource, or from the Route Map's
+## [code]gameStart[/code] in early 2.2 exports. Empty when the export doesn't say.
+func get_game_start() -> String:
+	_ensure_index()
+	var start = _game.get("start", _route_map.get("gameStart"))
+	return "" if start == null else str(start)
+
+
 func _ensure_index() -> void:
 	if _indexed:
 		return
@@ -201,6 +268,8 @@ func _ensure_index() -> void:
 			"@lorehub/dialogue":
 				_dialogue_id = id
 				_dialogue_name = str(resource.get("name", ""))
+				var scope = resource.get("scopeId")
+				_scope_id = "" if scope == null else str(scope)
 			"@lorehub/dialogue-node":
 				_nodes[short_id(id)] = resource
 				_node_order.append(short_id(id))
@@ -214,12 +283,18 @@ func _ensure_index() -> void:
 			"@lorehub/content-block":
 				_content[short_id(id)] = resource.get("content", [])
 			"@lorehub/document":
-				_documents[id] = str(resource.get("name", ""))
+				_documents[id] = resource
 			"@lorehub/variable":
 				_variables[id] = resource
 				_variable_ids[str(resource.get("name", ""))] = id
 			"@lorehub/meta-schema":
 				_meta_schema[id] = resource
+			"@lorehub/route-scope":
+				_route_scopes[id] = resource
+			"@lorehub/route-map":
+				_route_map = resource
+			"@lorehub/game":
+				_game = resource
 	var start_links: Array = _links_from.get(short_id(_dialogue_id), [])
 	if not start_links.is_empty():
 		_start_node_id = short_id(start_links[0].get("to", ""))

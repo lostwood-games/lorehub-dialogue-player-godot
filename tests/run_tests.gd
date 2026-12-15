@@ -4,6 +4,8 @@ extends SceneTree
 
 const Dialogue := preload("res://addons/lorehub_dialogue/lorehub_dialogue.gd")
 const Runner := preload("res://addons/lorehub_dialogue/lorehub_runner.gd")
+const Story := preload("res://addons/lorehub_dialogue/lorehub_story.gd")
+const StoryRunner := preload("res://addons/lorehub_dialogue/lorehub_story_runner.gd")
 
 const N1 := "aaaaaaaa-0000-4000-8000-000000000001"
 const N2 := "aaaaaaaa-0000-4000-8000-000000000002"
@@ -241,3 +243,228 @@ func test_later_reference_is_part_of_the_line_and_dialogue_name() -> void:
 	var line := runner.get_current_line()
 	check_eq(line.speaker_name, "Kael", "the first reference is the speaker")
 	check_eq(line.text, "Have you seen\nOliver\ntoday?", "a later reference keeps its text in the line")
+
+
+# --- Export Schema 2.1 and 2.2: features.json and the story/ folder ---
+
+const F := "dialogue/fea70000-0000-4000-8000-000000000001"
+const DOC_TAVERN := "dddddddd-0000-4000-8000-000000000002"
+const DOC_POTION := "dddddddd-0000-4000-8000-000000000003"
+const DOC_SWORD := "dddddddd-0000-4000-8000-000000000004"
+const DOC_KAEL := "dddddddd-0000-4000-8000-000000000001"
+const S_ACT := "scope/5c0e0000-0000-4000-8000-000000000001"
+const S_CH1 := "scope/5c0e0000-0000-4000-8000-000000000002"
+const S_HUB := "scope/5c0e0000-0000-4000-8000-000000000003"
+const D_INTRO := "dialogue/d1a10000-0000-4000-8000-000000000001"
+const D_FORK_A := "dialogue/d1a10000-0000-4000-8000-000000000002"
+const D_FORK_B := "dialogue/d1a10000-0000-4000-8000-000000000003"
+const D_BARKEEP := "dialogue/d1a10000-0000-4000-8000-000000000004"
+const D_BARD := "dialogue/d1a10000-0000-4000-8000-000000000005"
+const D_EPILOGUE := "dialogue/d1a10000-0000-4000-8000-000000000007"
+
+
+func fnode(n: int) -> String:
+	return "a1a10000-0000-4000-8000-%012d" % n
+
+
+func fopt(n: int) -> String:
+	return "0b0b0000-0000-4000-8000-%012d" % n
+
+
+func features_runner() -> Runner:
+	return Runner.new("res://tests/features.json")
+
+
+func test_reads_schema_2_2_resources() -> void:
+	var dialogue := Dialogue.load_from_file("res://tests/features.json")
+	check(dialogue != null, "a 2.2.0 export loads")
+	check_eq(dialogue.get_schema_version(), "2.2.0", "schema version")
+	check(dialogue.has_route_map(), "it has the route map")
+	check_eq(dialogue.get_route_scopes().size(), 3, "every route scope of the story")
+	check_eq(dialogue.get_game_start(), "start", "game start from the Game resource")
+	check_eq(dialogue.get_game().get("id"), "game/6a3e0000-0000-4000-8000-000000000001", "game id")
+	check_eq(dialogue.get_document(DOC_KAEL).get("template"), "Character", "document template (Document v1.1)")
+	check_eq(dialogue.get_document_name(DOC_TAVERN), "The Drowned Rat", "document name")
+	var intro := Dialogue.load_from_file("res://tests/story/act-i/chapter-1/intro.json")
+	check_eq(intro.get_scope_id(), S_CH1, "the dialogue's scope (Dialogue v2.1)")
+	check_eq(Dialogue.load_from_file("res://tests/story/epilogue.json").get_scope_id(), "", "a dialogue in no scope")
+	var early := Dialogue.from_data({
+		"type": "@lorehub/export-schema", "apiVersion": "2.2.0",
+		"resources": [{"type": "@lorehub/route-map", "apiVersion": "1.1.0", "children": [], "links": [], "gameStart": "start"}],
+	})
+	check_eq(early.get_game_start(), "start", "an early 2.2 export with gameStart on the route map")
+
+
+func test_new_variable_types_and_meta() -> void:
+	var runner := features_runner()
+	var lines: Array = []
+	runner.line_started.connect(func(line): lines.append(line))
+	check_eq(runner.get_variable("faction"), "guild", "a text list starts at its default")
+	check_eq(runner.get_variable("location"), "", "a document starts empty")
+	check_eq(runner.get_variable("inventory"), [], "a document list starts empty")
+	runner.start()
+	check_eq(runner.get_variable("faction"), "crown", "set a text list")
+	check_eq(runner.get_variable("location"), DOC_TAVERN, "set a document")
+	check_eq(runner.get_variable("inventory"), [DOC_POTION], "add to a document list")
+	check_eq(runner.get_variable_text("eeeeeeee-0000-4000-8000-000000000005"), '["%s"]' % DOC_POTION, "list as LoreHub text")
+	var line = lines[0]
+	check_eq(line.meta.get("mood"), "tense", "text list meta")
+	check_eq(line.meta.get("close_up"), true, "boolean meta is a bool")
+	check_eq(line.meta.get("present"), [DOC_KAEL], "document list meta is an Array")
+	check_eq(line.meta.get("angle"), 45, "integer list meta is an int")
+	check_eq(line.meta.get("place"), DOC_TAVERN, "document meta is the id")
+	check_eq(line.meta.get("prop"), "", "asset meta")
+	check_eq(line.connected_document_ids, PackedStringArray([DOC_POTION, DOC_TAVERN]), "connected documents")
+	runner.set_variable("inventory", [DOC_SWORD, DOC_SWORD])
+	check_eq(runner.get_variable("inventory"), [DOC_SWORD], "set_variable keeps a document once")
+	runner.set_variable("inventory", '["%s"]' % DOC_POTION)
+	check_eq(runner.get_variable("inventory"), [DOC_POTION], "set_variable takes LoreHub's JSON text")
+	var state := runner.get_state()
+	var other := features_runner()
+	other.set_state(JSON.parse_string(JSON.stringify(state)))
+	check_eq(other.get_variable("inventory"), [DOC_POTION], "a document list survives a JSON save")
+	check_eq(other.get_variable("faction"), "crown", "a text list survives a JSON save")
+
+
+func test_any_condition_and_list_conditions() -> void:
+	var runner := features_runner()
+	runner.hide_unavailable_choices = false
+	runner.start()
+	var choices := runner.get_choices()
+	check_eq(choices[0].available, false, "OR option: neither condition met")
+	check_eq(choices[1].available, true, "text list ==, document list contains and document != all met")
+	runner.set_variable("gold", 10)
+	check_eq(runner.get_choices()[0].available, true, "OR option: one condition is enough")
+	runner.set_variable("gold", 0)
+	runner.set_variable("has_key", true)
+	check_eq(runner.get_choices()[0].available, true, "OR option: the other condition is enough")
+	runner.set_variable("faction", "rebels")
+	check_eq(runner.get_choices()[1].available, false, "text list == fails")
+
+
+func test_return_to_options() -> void:
+	var runner := features_runner()
+	var lines: Array = []
+	var returns: Array = []
+	var presented: Array = []
+	runner.line_started.connect(func(line): lines.append(line.node_id))
+	runner.options_returned.connect(func(line): returns.append(line.node_id))
+	runner.choices_presented.connect(func(choices): presented.append(ids(choices)))
+	runner.start()
+	runner.set_variable("location", "")
+	runner.set_variable("location", DOC_TAVERN)
+	runner.choose_id(fopt(3))  # Where are we? -> answer, back to the options
+	check_eq(lines, [fnode(1), fnode(3)], "the answer plays")
+	runner.advance()
+	check_eq(returns, [fnode(1)], "the link returns to the options")
+	check_eq(lines.size(), 2, "the node's line is not shown again")
+	check_eq(presented[-1], [fopt(2), fopt(4)], "the asked question is hidden on return")
+	check_eq(runner.get_variable("inventory"), [DOC_POTION], "setVariableOnStart doesn't run again")
+	runner.choose_id(fopt(2))  # royal answer swaps the potion for a sword
+	check_eq(runner.get_variable("inventory"), [DOC_SWORD], "subtract and add on a document list")
+	runner.advance()
+	check_eq(presented[-1], [fopt(4)], "back to the options again, the list condition now fails")
+	runner.choose_id(fopt(4))
+	check_eq(runner.get_current_line().node_id, fnode(6), "bye")
+	runner.advance()
+	check_eq(runner.get_current_line().node_id, fnode(5), "OR link: the sword is enough")
+
+
+func test_or_link_not_taken() -> void:
+	var runner := features_runner()
+	var finished := [false]
+	runner.dialogue_finished.connect(func(): finished[0] = true)
+	runner.start()
+	runner.choose_id(fopt(4))
+	runner.advance()
+	check(finished[0], "OR link with no condition met is not followed")
+
+
+func test_story_loads_a_folder() -> void:
+	var story := Story.load_folder("res://tests/story")
+	check_eq(story.get_dialogue_ids().size(), 7, "every export in the folder and its subfolders, other JSON skipped")
+	check(story.has_route_map(), "route map")
+	check_eq(story.get_game_start(), "start", "game start")
+	check(story.is_hub(S_HUB), "a scope with three starts is a hub")
+	check(not story.is_hub(S_CH1), "a scope with one start is not")
+	check_eq(story.get_scope_of(D_INTRO), S_CH1, "scope of a dialogue")
+	check_eq(story.get_parent_of(S_CH1), S_ACT, "parent scope")
+	check_eq(story.get_dialogue(D_EPILOGUE).get_dialogue_name(), "Epilogue", "reads a dialogue on demand")
+
+
+func play_story() -> Dictionary:
+	var log := {"events": [], "routes": [], "finished": false}
+	var runner := StoryRunner.new(Story.load_folder("res://tests/story"))
+	runner.dialogue_started.connect(func(id, _name): log.events.append(id))
+	runner.route_choices_presented.connect(func(choices): log.routes.append(choices))
+	runner.story_finished.connect(func(): log.finished = true)
+	log.runner = runner
+	return log
+
+
+func test_story_walks_the_route_map() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	check_eq(log.events, [D_INTRO], "START -> Act I -> Chapter 1 -> Intro")
+	check_eq(runner.get_current_scope_id(), S_CH1, "on chapter 1's map")
+	runner.runner.advance()
+	check_eq(log.routes.size(), 1, "the intro forks")
+	check_eq(log.routes[0].map(func(c): return c.id), [D_FORK_A, D_FORK_B], "both dialogues of the fork")
+	check_eq(log.routes[0][1].name, "Ride on", "a route choice has the dialogue's name")
+	runner.choose_route(log.routes[0][1])
+	check_eq(log.events[-1], D_FORK_B, "the picked dialogue plays")
+	runner.runner.advance()
+	check_eq(log.routes.size(), 2, "Chapter 1 -> END -> the tavern hub")
+	var hub: Array = log.routes[1]
+	check_eq(hub.map(func(c): return c.kind), ["start", "start", "start"], "the hub's starts")
+	check_eq(hub[2].name, "The ghost", "a start that requires night is open: the intro set it")
+	runner.choose_route(hub[0])
+	check_eq(log.events[-1], D_BARKEEP, "the barkeep")
+	check_eq(runner.runner.get_variable("gold"), 6, "variables carry over from dialogue to dialogue")
+	runner.runner.advance()
+	check_eq(log.routes.size(), 3, "the barkeep's link out needs the key: back to the hub")
+	check(log.routes[2][0].visited, "the start taken is visited")
+	runner.choose_route_id(log.routes[2][1].id)
+	check_eq(log.events[-1], D_BARD, "the bard")
+	runner.runner.advance()
+	check_eq(log.events[-1], D_EPILOGUE, "the bard's OR link leaves the hub, the act ends, the epilogue plays")
+	check(not log.finished, "not finished during the epilogue")
+	runner.runner.advance()
+	check(log.finished, "the top level's END ends the story")
+	check(not runner.is_running(), "not running")
+
+
+func test_story_hub_start_needs_its_variable() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start(S_HUB)
+	check_eq(log.routes[0].size(), 2, "the ghost's start is closed while night is false")
+
+
+func test_story_save_and_load() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	runner.runner.advance()
+	runner.choose_route_id(D_FORK_A)
+	runner.runner.advance()
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(runner.get_state()))
+	var other := play_story()
+	var restored: StoryRunner = other.runner
+	restored.set_state(saved)
+	restored.resume()
+	check_eq(other.routes.size(), 1, "the hub's choices come back")
+	check_eq(other.routes[0].size(), 3, "all three starts")
+	restored.choose_route(other.routes[0][1])
+	check_eq(other.events, [D_BARD], "and the story goes on")
+	check(restored.runner.get_variable("night"), "with the variables of the save")
+
+
+func test_story_starts_from_a_dialogue() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start(D_EPILOGUE)
+	check_eq(log.events, [D_EPILOGUE], "starts at a dialogue")
+	runner.runner.advance()
+	check(log.finished, "and ends at the top level's END")
