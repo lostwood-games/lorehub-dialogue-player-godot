@@ -3,8 +3,10 @@
 [![CI](https://github.com/lostwood-games/lorehub-dialogue-player-godot/actions/workflows/ci.yml/badge.svg)](https://github.com/lostwood-games/lorehub-dialogue-player-godot/actions/workflows/ci.yml)
 
 Play dialogues written in [LoreHub](https://lorehub.app) in Godot 4.3 and later. The addon reads LoreHub's
-[Export Schema v2](https://lorehub.app/documentation/dialogue-schema-api/export-schema-v2) and follows the same rules as the player in LoreHub: nodes,
-options, links with conditions, number and boolean variables, played and selected state, and node meta data.
+[Export Schema v2](https://lorehub.app/documentation/dialogue-schema-api/export-schema-v2) (2.0 to 2.2) and follows the same rules as the player in LoreHub: nodes,
+options, links with conditions (all or any one), return to options, boolean, number, text list and document variables,
+played and selected state, node meta data and connected documents. It also plays a whole story along its Route
+Planner map: from the game start through route scopes, forks and hubs to the END.
 
 Pure GDScript: works in the standard and .NET builds of Godot and in every export target, web included. Open source
 under MIT at [lostwood-games/lorehub-dialogue-player-godot](https://github.com/lostwood-games/lorehub-dialogue-player-godot).
@@ -31,6 +33,24 @@ For your own UI, `LoreHubRunner` emits `line_started`, `choices_presented` and `
 player's pick with `choose()` and `advance()`, and saves with `get_state()` / `set_state()`. See the
 [guide](https://lorehub.app/documentation/tutorials/dialogue-system-for-godot).
 
+## Play a whole story
+
+With Game Sync (or exports of every dialogue) in a folder, play the story as planned on LoreHub's route map:
+
+```gdscript
+var story_runner := LoreHubStoryRunner.new(LoreHubStory.load_folder("res://story"))
+story_runner.runner.line_started.connect(_on_line)               # the dialogue's lines and choices,
+story_runner.runner.choices_presented.connect(_on_choices)       # as with LoreHubRunner
+story_runner.route_choices_presented.connect(_on_route_choices)  # a hub's starts or a fork between dialogues
+story_runner.story_finished.connect(_on_story_finished)
+story_runner.start()  # from the game start set in LoreHub
+```
+
+It starts at the story's game start, goes from dialogue to dialogue along the links whose conditions are met, enters
+scopes from their open starts and leaves them through END. In a hub (a scope with two or more starts) the player picks
+a start, and a dialogue with no open link out comes back to the hub. Variables, played nodes and selected options
+carry over between dialogues, and `get_state()` / `set_state()` save the whole route.
+
 ## Sample project
 
 Open the repo folder in Godot 4.3+ and press Play. `samples/tavern/` is a small game screen built on `LoreHubRunner`
@@ -50,7 +70,7 @@ godot --headless --path . -s res://tests/run_tests.gd
 ## Versions
 
 The addon's version follows the OSF schema version; 0.1.0 is the first build. It reads LoreHub's Export Schema 2.x
-JSON today and refuses a file from an unknown major schema version with an error that says to update the addon.
+JSON (2.0 to 2.2) today and refuses a file from an unknown major schema version with an error that says to update the addon.
 
 ## Releasing
 
