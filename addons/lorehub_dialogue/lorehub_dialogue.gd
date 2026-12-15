@@ -239,7 +239,8 @@ func get_route_scopes() -> Dictionary:
 	return _route_scopes
 
 
-## The Game resource (schema 2.2): the story's [code]id[/code], [code]"game/<guid>"[/code], and [code]start[/code].
+## The Game resource (schema 2.2): the story's [code]id[/code], [code]"game/<guid>"[/code], [code]start[/code] and,
+## since schema 2.3, [code]end[/code].
 ## Empty when the export has none.
 func get_game() -> Dictionary:
 	_ensure_index()
@@ -253,6 +254,15 @@ func get_game_start() -> String:
 	_ensure_index()
 	var start = _game.get("start", _route_map.get("gameStart"))
 	return "" if start == null else str(start)
+
+
+## Where the game ends (schema 2.3): [code]"end"[/code], the top level's END, or [code]"scope/<guid>/end"[/code], the
+## END of one route scope. A route that reaches this END has finished the game; any other END only leaves its scope.
+## [code]"end"[/code] when the export is older or doesn't say.
+func get_game_end() -> String:
+	_ensure_index()
+	var end = _game.get("end")
+	return ROUTE_END if end == null or str(end) == "" else str(end)
 
 
 func _ensure_index() -> void:

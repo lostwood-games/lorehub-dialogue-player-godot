@@ -21,6 +21,8 @@ extends RefCounted
 ## starts is a hub: when more than one of them is open, the player picks one.
 ## [br]- A link to [code]"end"[/code] leaves the scope and goes on along the links that leave the scope on its
 ## parent's map; the top level's END ends the story.
+## [br]- The game end set in LoreHub (Export Schema 2.3, [method LoreHubStory.get_game_end]) ends the story too: when
+## it is a scope's END, reaching that END finishes the game instead of leaving the scope.
 ## [br]- A dialogue or scope with no open link out goes back to the hub when its scope is a hub, so the player
 ## picks a start again, and otherwise leaves the scope as if it were linked to END.
 ## [br]- Variables, played nodes and selected options carry over from dialogue to dialogue in one [LoreHubRunner].
@@ -29,7 +31,7 @@ extends RefCounted
 signal dialogue_started(dialogue_id: String, dialogue_name: String)
 ## The route map leads to more than one place; call [method choose_route] with one of [param choices].
 signal route_choices_presented(choices: Array)
-## The route reached the top level's END, or a place with nowhere to go.
+## The route reached the game end (the top level's END unless LoreHub sets another), or a place with nowhere to go.
 signal story_finished
 
 const _Story := preload("lorehub_story.gd")
@@ -259,7 +261,7 @@ func _end_here(_from_id: String) -> void:
 func _go(target: String) -> void:
 	if not _step():
 		return
-	if target == _Dialogue.ROUTE_END:
+	if target == _Dialogue.ROUTE_END or target == _scope + "/end":
 		_leave()
 	elif target.begins_with("dialogue/"):
 		_play(target)
@@ -301,9 +303,9 @@ func _enter_hub(scope_id: String) -> void:
 		_present(choices)
 
 
-# Leaves the current scope through its END.
+# Leaves the current scope through its END. The game end finishes the story instead.
 func _leave() -> void:
-	if _scope == "":
+	if _scope == "" or story.get_game_end() == _scope + "/end":
 		_finish()
 		return
 	var left := _scope
@@ -345,7 +347,7 @@ func _requires_met(requires: Variant, match_mode: Variant = "") -> bool:
 
 
 func _kind_of(typed_id: String) -> String:
-	if typed_id == _Dialogue.ROUTE_END:
+	if typed_id == _Dialogue.ROUTE_END or typed_id.ends_with("/end"):
 		return "end"
 	if typed_id.begins_with("dialogue/"):
 		return "dialogue"
