@@ -11,11 +11,21 @@ extends RefCounted
 ##
 ## Entering a node applies the variables it sets and marks it played, then [signal line_started] fires. When the
 ## node has options, [signal choices_presented] follows and the game calls [method choose]. When it has none, the
-## game calls [method advance], which follows the first link whose conditions are all met. No link to follow ends
+## game calls [method advance], which follows the first link whose conditions are met. No link to follow ends
 ## the dialogue with [signal dialogue_finished].
+##
+## A link with [code]"entry": "options"[/code] (Return to options) goes back to a node's options without its line:
+## [signal options_returned] and [signal choices_presented] fire, [signal line_started] doesn't. Conditions need all
+## of them to be met, or any one of them when the option or link has [code]"requiredVariablesMatch": "any"[/code].
+##
+## Variables are [code]bool[/code] (boolean), [code]int[/code] (number, unsignedNumber), [String] (textList: one of
+## its options; document: a document id or [code]""[/code]) and [Array] of document id Strings (documentList).
 
 ## The player entered a node.
 signal line_started(line)
+## A link with Return to options brought the player back to the options of [param line]'s node. Its text is not
+## shown again; [signal choices_presented] follows.
+signal options_returned(line)
 ## The current node has options. [param choices] holds the ones to show, see [member hide_unavailable_choices].
 signal choices_presented(choices: Array)
 ## A variable changed, by the dialogue or by [method set_variable].
@@ -90,7 +100,7 @@ func get_choices() -> Array:
 		choice.text = str(option.get("text", ""))
 		choice.index = index
 		choice.failing_conditions = _failing(option.get("requiredVariables", []))
-		choice.available = choice.failing_conditions.is_empty()
+		choice.available = _passes(option)
 		index += 1
 		if choice.available or not hide_unavailable_choices:
 			result.append(choice)
@@ -118,13 +128,13 @@ func choose_id(option_id: String) -> void:
 	if option.is_empty():
 		push_error("LoreHub: option %s is not on the current node." % id)
 		return
-	if not _failing(option.get("requiredVariables", [])).is_empty():
+	if not _passes(option):
 		push_error('LoreHub: option "%s" is not available, its conditions are not met.' % option.get("text", ""))
 		return
 	# Where the option leads is decided before it counts as selected, as in LoreHub's player.
-	var target := _first_passing_link(id)
+	var link := _first_passing_link(id)
 	_selected[id] = true
-	_enter(target)
+	_follow(link)
 
 
 ## Goes on from a node without options: follows the first link whose conditions are all met, or ends the
@@ -135,7 +145,7 @@ func advance() -> void:
 	if not get_choices().filter(func(c): return c.available).is_empty():
 		push_error("LoreHub: the current node has choices, call choose() instead of advance().")
 		return
-	_enter(_first_passing_link(_node_id))
+	_follow(_first_passing_link(_node_id))
 
 
 ## Fires [signal line_started] and [signal choices_presented] again for the current node without changing any
@@ -146,13 +156,19 @@ func resume() -> void:
 	_present()
 
 
-## Value of a story variable by its LoreHub name: bool for boolean variables, int for number variables, null
-## when the dialogue has no such variable.
+## Value of a story variable by its LoreHub name: bool for boolean, int for number, String for textList and
+## document, Array of document ids for documentList; null when the dialogue has no such variable.
 func get_variable(variable_name: String) -> Variant:
 	var id := dialogue.get_variable_id(variable_name)
 	if id == "":
 		return null
-	return _values.get(id)
+	return _copy(_values.get(id))
+
+
+## Value of a variable by its id, as LoreHub writes values: [code]"true"[/code], [code]"12"[/code],
+## [code]"crown"[/code], a document id, or a JSON array of document ids. Empty when the variable has no value.
+func get_variable_text(variable_id: String) -> String:
+	return _to_text(_values.get(variable_id))
 
 
 ## Sets a story variable by its LoreHub name, for example from the game's own state before a dialogue starts.
@@ -169,8 +185,25 @@ func get_variables() -> Dictionary:
 	var result := {}
 	var variables := dialogue.get_variables()
 	for id in variables:
-		result[str(variables[id].get("name", ""))] = _values.get(id)
+		result[str(variables[id].get("name", ""))] = _copy(_values.get(id))
 	return result
+
+
+## Plays another dialogue of the same story with the variables, played nodes and selected options so far, such as
+## the next dialogue on a route. Variables the new dialogue has that weren't set yet start from their defaults.
+## Call [method start] with [code]keep_state[/code] next.
+func set_dialogue(source: Variant) -> void:
+	var next := _Dialogue.from_source(source)
+	if next == null:
+		return
+	if _running:
+		_running = false
+		_node_id = ""
+	dialogue = next
+	var variables := dialogue.get_variables()
+	for id in variables:
+		if not _values.has(id):
+			_values[id] = _parse_value(variables[id], str(variables[id].get("defaultValue", "")))
 
 
 ## True once the player has been on the node (stateData.played).
@@ -188,6 +221,8 @@ func reset_state() -> void:
 	_values.clear()
 	_played.clear()
 	_selected.clear()
+	if dialogue == null:
+		return
 	var variables := dialogue.get_variables()
 	for id in variables:
 		_values[id] = _parse_value(variables[id], str(variables[id].get("defaultValue", "")))
@@ -223,6 +258,26 @@ func set_state(state: Dictionary) -> void:
 	_node_id = node_id if _running else ""
 
 
+func _follow(link: Dictionary) -> void:
+	var target := _Dialogue.short_id(link.get("to", ""))
+	if str(link.get("entry", "")) == "options" and dialogue.has_node_id(target):
+		if not dialogue.get_node_options(target).is_empty():
+			_return_to_options(target)
+			return
+	_enter(target)
+
+
+# Return to options: no line, no setVariableOnStart, played stays; the options are checked again.
+func _return_to_options(node_id: String) -> void:
+	_node_id = node_id
+	_played[node_id] = true
+	var line := _build_line(node_id)
+	options_returned.emit(line)
+	if not _running or _node_id != node_id:
+		return
+	choices_presented.emit(get_choices())
+
+
 func _enter(node_id: String) -> void:
 	var id := _Dialogue.short_id(node_id)
 	if id == "" or not dialogue.has_node_id(id):
@@ -251,11 +306,11 @@ func _finish() -> void:
 	dialogue_finished.emit()
 
 
-func _first_passing_link(from_id: String) -> String:
+func _first_passing_link(from_id: String) -> Dictionary:
 	for link in dialogue.get_links_from(from_id):
-		if _failing(link.get("requiredVariables", [])).is_empty():
-			return _Dialogue.short_id(link.get("to", ""))
-	return ""
+		if _passes(link):
+			return link
+	return {}
 
 
 func _build_line(node_id: String) -> _Line:
@@ -286,13 +341,38 @@ func _build_line(node_id: String) -> _Line:
 		var schema := dialogue.get_meta_schema(str(entry.get("metaSchemaId", "")))
 		if schema.is_empty():
 			continue
-		var value := str(entry.get("metaSchemaValue", ""))
-		line.meta[str(schema.get("name", ""))] = value.to_int() if schema.get("schemaType", "") == "integer" else value
+		line.meta[str(schema.get("name", ""))] = _meta_value(schema, str(entry.get("metaSchemaValue", "")))
 	line.has_options = not node.get("optionsIds", []).is_empty()
+	line.connected_document_ids = dialogue.get_node_connected_documents(node_id)
 	return line
 
 
-## Conditions that are not met; all of them must be met (AND).
+static func _meta_value(schema: Dictionary, value: String) -> Variant:
+	# Older exports wrote the key as "schemaType:".
+	var schema_type := str(schema.get("schemaType", schema.get("schemaType:", "text")))
+	match schema_type:
+		"integer", "integerList":
+			return value.to_int()
+		"boolean":
+			return value.to_lower() == "true"
+		"documentList":
+			return _parse_id_list(value)
+	return value
+
+
+## True when an option or link can be taken: it has no conditions, all of them are met, or with
+## [code]"requiredVariablesMatch": "any"[/code] at least one is.
+func _passes(resource: Dictionary) -> bool:
+	var conditions: Variant = resource.get("requiredVariables", [])
+	if typeof(conditions) != TYPE_ARRAY or conditions.is_empty():
+		return true
+	var failing := _failing(conditions)
+	if str(resource.get("requiredVariablesMatch", "")) == "any":
+		return failing.size() < conditions.size()
+	return failing.is_empty()
+
+
+## Conditions that are not met.
 func _failing(conditions: Variant) -> Array:
 	var result: Array = []
 	if typeof(conditions) != TYPE_ARRAY:
@@ -315,21 +395,34 @@ func _is_met(condition: Dictionary) -> bool:
 	else:
 		actual = _values.get(id, false)
 	var op := str(condition.get("operator", "=="))
-	if typeof(actual) == TYPE_INT:
-		var wanted := expected.to_int()
-		match op:
-			"!=":
-				return actual != wanted
-			"<":
-				return actual < wanted
-			"<=":
-				return actual <= wanted
-			">":
-				return actual > wanted
-			">=":
-				return actual >= wanted
-			_:
-				return actual == wanted
+	match typeof(actual):
+		TYPE_INT:
+			var wanted := expected.to_int()
+			match op:
+				"!=":
+					return actual != wanted
+				"<":
+					return actual < wanted
+				"<=":
+					return actual <= wanted
+				">":
+					return actual > wanted
+				">=":
+					return actual >= wanted
+				_:
+					return actual == wanted
+		TYPE_ARRAY:
+			match op:
+				"contains":
+					return actual.has(expected)
+				"!contains":
+					return not actual.has(expected)
+				"!=":
+					return actual != _parse_id_list(expected)
+				_:
+					return actual == _parse_id_list(expected)
+		TYPE_STRING:
+			return actual != expected if op == "!=" else actual == expected
 	var matches: bool = bool(actual) == (expected.to_lower() == "true")
 	return not matches if op == "!=" else matches
 
@@ -337,11 +430,22 @@ func _is_met(condition: Dictionary) -> bool:
 func _apply_set_variable(change: Dictionary) -> void:
 	var id := str(change.get("variableId", ""))
 	var variable: Dictionary = dialogue.get_variables().get(id, {})
-	var value: Variant = _parse_value(variable, str(change.get("value", "")))
+	var text := str(change.get("value", ""))
 	var operation := str(change.get("operation", "set"))
-	if typeof(value) == TYPE_INT and operation != "set":
-		var current: int = _values.get(id, 0) if typeof(_values.get(id, 0)) == TYPE_INT else 0
-		value = current + value if operation == "add" else current - value
+	var value: Variant
+	if _type_of(variable) == "documentList" and operation != "set":
+		# add or subtract (remove) one document; adding one it has or removing one it hasn't changes nothing
+		var list: Array = _values.get(id, []).duplicate() if typeof(_values.get(id)) == TYPE_ARRAY else []
+		if operation == "add" and not list.has(text):
+			list.append(text)
+		elif operation == "subtract":
+			list.erase(text)
+		value = list
+	else:
+		value = _parse_value(variable, text)
+		if typeof(value) == TYPE_INT and operation != "set":
+			var current: int = _values.get(id, 0) if typeof(_values.get(id, 0)) == TYPE_INT else 0
+			value = current + value if operation == "add" else current - value
 	_set_value(id, _clamp(variable, value))
 
 
@@ -353,13 +457,22 @@ func _set_value(id: String, value: Variant) -> void:
 	variable_changed.emit(str(variable.get("name", id)), value)
 
 
+static func _type_of(variable: Dictionary) -> String:
+	return str(variable.get("variableType", "boolean"))
+
+
 static func _is_number(variable: Dictionary) -> bool:
-	return variable.get("variableType", "boolean") in ["number", "unsignedNumber"]
+	return _type_of(variable) in ["number", "unsignedNumber"]
 
 
 static func _parse_value(variable: Dictionary, text: String) -> Variant:
 	if _is_number(variable):
 		return _clamp(variable, text.to_int())
+	match _type_of(variable):
+		"textList", "document":
+			return text
+		"documentList":
+			return _parse_id_list(text)
 	return text.to_lower() == "true"
 
 
@@ -368,12 +481,52 @@ static func _coerce(variable: Dictionary, value: Variant) -> Variant:
 		return _clamp(
 			variable, int(value) if typeof(value) in [TYPE_INT, TYPE_FLOAT, TYPE_BOOL] else str(value).to_int()
 		)
+	match _type_of(variable):
+		"textList", "document":
+			return "" if value == null else str(value)
+		"documentList":
+			if typeof(value) in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
+				var list: Array = []
+				for item in value:
+					if not list.has(str(item)):
+						list.append(str(item))
+				return list
+			return _parse_id_list("" if value == null else str(value))
 	if typeof(value) == TYPE_STRING:
 		return value.to_lower() == "true"
 	return bool(value)
 
 
 static func _clamp(variable: Dictionary, value: Variant) -> Variant:
-	if typeof(value) == TYPE_INT and variable.get("variableType", "") == "unsignedNumber":
+	if typeof(value) == TYPE_INT and _type_of(variable) == "unsignedNumber":
 		return maxi(value, 0)
 	return value
+
+
+## A documentList value, a JSON array of ids in a string, as an Array of Strings without repeats.
+static func _parse_id_list(text: String) -> Array:
+	var result: Array = []
+	if text.strip_edges() == "":
+		return result
+	var parsed: Variant = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_ARRAY:
+		return result
+	for item in parsed:
+		if not result.has(str(item)):
+			result.append(str(item))
+	return result
+
+
+static func _to_text(value: Variant) -> String:
+	match typeof(value):
+		TYPE_NIL:
+			return ""
+		TYPE_BOOL:
+			return "true" if value else "false"
+		TYPE_ARRAY:
+			return JSON.stringify(value)
+	return str(value)
+
+
+static func _copy(value: Variant) -> Variant:
+	return value.duplicate() if typeof(value) == TYPE_ARRAY else value
