@@ -7,12 +7,20 @@ extends PanelContainer
 signal finished
 
 const _Runner := preload("../lorehub_runner.gd")
+const _SkipPicker := preload("lorehub_skip_picker.gd")
 
 ## Dialogue to play when the box enters the tree, see [member autostart].
 @export var dialogue: JSON
 @export var autostart := false
 ## Hide the box when the dialogue ends.
 @export var hide_when_finished := true
+## Debug: shows a Skip button that ends the dialogue along a path picked in a [LoreHubSkipPicker]. The variables are
+## what that path would set. Leave it off in release builds, for example with [code]OS.is_debug_build()[/code].
+@export var debug_skip := false:
+	set(value):
+		debug_skip = value
+		if is_node_ready():
+			_skip.visible = value
 
 ## Runner of the dialogue being played; set its variables before [method play] with keep_state, or read them after.
 var runner: _Runner
@@ -21,10 +29,14 @@ var runner: _Runner
 @onready var _text: RichTextLabel = %Text
 @onready var _choices: VBoxContainer = %Choices
 @onready var _continue: Button = %Continue
+@onready var _skip: Button = %Skip
+var _picker: _SkipPicker
 
 
 func _ready() -> void:
 	_continue.pressed.connect(_on_continue)
+	_skip.pressed.connect(open_skip_picker)
+	_skip.visible = debug_skip
 	if autostart and dialogue != null:
 		play(dialogue)
 	else:
@@ -47,6 +59,17 @@ func play(source: Variant, keep_state: bool = false) -> void:
 	runner.dialogue_finished.connect(_on_finished)
 	show()
 	runner.start("", keep_state)
+
+
+## Debug: opens the window that skips the dialogue along a path you pick. The Skip button of [member debug_skip]
+## calls it.
+func open_skip_picker() -> void:
+	if runner == null or not runner.is_running():
+		return
+	if _picker == null:
+		_picker = _SkipPicker.new()
+		add_child(_picker)
+	_picker.open_for_dialogue(runner)
 
 
 func _unhandled_input(event: InputEvent) -> void:

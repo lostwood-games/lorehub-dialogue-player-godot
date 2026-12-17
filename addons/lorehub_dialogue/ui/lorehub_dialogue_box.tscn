@@ -42,8 +42,18 @@ fit_content = true
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="Continue" type="Button" parent="Margin/Rows"]
+[node name="Buttons" type="HBoxContainer" parent="Margin/Rows"]
+layout_mode = 2
+alignment = 2
+
+[node name="Skip" type="Button" parent="Margin/Rows/Buttons"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+tooltip_text = "Debug: skip this dialogue along a path you pick"
+text = "Skip..."
+
+[node name="Continue" type="Button" parent="Margin/Rows/Buttons"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 8
 text = "Continue"

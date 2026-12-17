@@ -534,3 +534,147 @@ func test_game_end_at_the_top_level() -> void:
 	runner.start(D_EPILOGUE)
 	runner.runner.advance()
 	check_eq(log.finished, 1, "the top level's END ends the story once")
+
+
+# --- Debug skip: pick a path, not variables ---
+
+const SkipPicker := preload("res://addons/lorehub_dialogue/ui/lorehub_skip_picker.gd")
+
+
+func labels(routes: Array) -> Array:
+	return routes.map(func(r): return r.get_label())
+
+
+func test_skip_routes_of_a_dialogue() -> void:
+	var runner := Runner.new(load_tavern())
+	runner.start()
+	var routes := runner.get_skip_routes()
+	check_eq(labels(routes), ['"Leave"', '"Ask about the road"  >  "Leave"'], "the two paths, shortest first")
+	check_eq(routes[0].changes, {}, "leaving at once changes nothing")
+	check_eq(routes[1].changes, {"trust": 2}, "the road adds trust")
+	check_eq(routes[1].ends_at, "The dialogue ends", "where it ends")
+	check(not routes[1].truncated, "the whole dialogue was explored")
+	check(runner.is_running() and runner.get_current_line().node_id == N1, "finding routes doesn't move the runner")
+	var changed := {}
+	var finished := [0]
+	runner.variable_changed.connect(func(n, v): changed[n] = v)
+	runner.dialogue_finished.connect(func(): finished[0] += 1)
+	runner.skip(routes[1])
+	check_eq(finished[0], 1, "skipping ends the dialogue")
+	check_eq(runner.get_variable("trust"), 2, "with the variables of the path")
+	check_eq(changed, {"trust": 2}, "variable_changed fires for what changed")
+	check(runner.is_node_played(N3) and runner.is_option_selected(O2), "played nodes and selected options of the path")
+
+
+func test_skip_routes_follow_conditions() -> void:
+	var runner := Runner.new(load_tavern())
+	runner.set_variable("gold", 20)
+	runner.start("", true)
+	var routes := runner.get_skip_routes()
+	check(routes.size() > 2, "with gold the drink opens more paths")
+	var secret: Array = routes.filter(func(r): return r.changes.get("trust", 0) == 3)
+	check(not secret.is_empty(), "a path reaches trust 3 and the secret")
+	for route in routes:
+		var replay := Runner.new(load_tavern())
+		replay.set_variable("gold", 20)
+		replay.start("", true)
+		var again := replay.get_skip_routes()
+		replay.skip(again[route.index])
+		for variable_name in route.changes:
+			check_eq(replay.get_variable(variable_name), route.changes[variable_name], "%s after %s" % [variable_name, route])
+
+
+func test_skip_refuses_a_stale_route() -> void:
+	var runner := Runner.new(load_tavern())
+	runner.start()
+	var routes := runner.get_skip_routes()
+	runner.choose_id(O2)
+	runner.skip(routes[0])
+	check(runner.is_running(), "a route found at another node is refused")
+
+
+func test_story_skip_targets() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	var targets := runner.get_skip_targets()
+	check_eq(targets.map(func(t): return t.id), [D_INTRO, S_CH1, S_ACT], "the dialogue, then each scope around it")
+	check_eq(targets.map(func(t): return t.kind), ["dialogue", "scope", "scope"], "kinds")
+
+
+func test_story_skip_dialogue_goes_on_along_the_route() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	var routes := runner.get_skip_routes(D_INTRO)
+	check_eq(routes.size(), 1, "the intro has one path")
+	runner.skip(routes[0])
+	check_eq(log.routes.size(), 1, "the route goes on from the intro: the fork")
+	check(runner.runner.get_variable("night"), "the intro's variables are set")
+
+
+func test_story_skip_scope() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	var routes := runner.get_skip_routes(S_CH1)
+	check_eq(labels(routes), ["Play: Help the farmer", "Play: Ride on"], "a path for each side of the fork")
+	check(routes[1].ends_at.begins_with("Next: pick a route"), "both end at the tavern hub")
+	runner.skip(routes[1])
+	check_eq(runner.get_current_scope_id(), S_HUB, "the route is in the hub")
+	check_eq(log.routes[-1].map(func(c): return c.kind), ["start", "start", "start"], "the hub's starts are presented")
+	check(runner.is_visited(D_FORK_B) and not runner.is_visited(D_FORK_A), "the path's dialogue counts as played")
+	check_eq(runner.get_skip_targets().map(func(t): return t.kind), ["hub", "scope"], "now the hub can be skipped")
+
+
+func test_story_skip_hub() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	runner.runner.advance()
+	runner.choose_route_id(D_FORK_A)
+	runner.runner.advance()
+	var routes := runner.get_skip_routes(S_HUB)
+	check(routes.size() >= 2, "several paths through the hub")
+	check(routes.all(func(r): return r.ends_at == "Next: Epilogue"), "every path leaves the hub to the epilogue")
+	var with_gold: Array = routes.filter(func(r): return r.changes.get("gold") == 6)
+	check(not with_gold.is_empty(), "a path through the barkeep earns gold")
+	check(with_gold[0].steps.has("Play: Barkeep"), "and it plays the barkeep")
+	runner.skip(with_gold[0])
+	check_eq(log.events[-1], D_EPILOGUE, "the epilogue starts after the skip")
+	check_eq(runner.get_current_dialogue_id(), D_EPILOGUE, "the story is in the epilogue")
+	check_eq(runner.runner.get_variable("gold"), 6, "with the gold of the path")
+	runner.runner.advance()
+	check(log.finished, "and the story goes on to its end")
+
+
+func test_story_skip_to_the_game_end() -> void:
+	var log := story_ending_at(S_ACT + "/end")
+	var runner: StoryRunner = log.runner
+	runner.start()
+	var routes := runner.get_skip_routes(S_ACT)
+	check(not routes.is_empty(), "paths through the act")
+	check(routes.all(func(r): return r.ends_at == "The story ends"), "the act's END is the game end")
+	runner.skip(routes[0])
+	check_eq(log.finished, 1, "skipping the act finishes the story")
+	check(not runner.is_running(), "not running")
+
+
+func test_skip_picker() -> void:
+	var log := play_story()
+	var runner: StoryRunner = log.runner
+	runner.start()
+	var picker := SkipPicker.new()
+	root.add_child(picker)
+	picker.open_for_story(runner)
+	check_eq(picker._level.item_count, 3, "a level for the dialogue and each scope")
+	check_eq(picker._list.item_count, 1, "the intro's one path")
+	picker._level.select(1)
+	picker._on_level_selected(1)
+	check_eq(picker._list.item_count, 2, "chapter 1's two paths")
+	check(picker._details.get_parsed_text().contains("Help the farmer"), "the first path's steps are shown")
+	picker._list.select(1)
+	picker._on_confirmed()
+	check(runner.is_visited(D_FORK_B), "Skip takes the picked path")
+	check_eq(runner.get_current_scope_id(), S_HUB, "and the story is at the hub")
+	picker.queue_free()

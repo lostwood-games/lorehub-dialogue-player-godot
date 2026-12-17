@@ -53,6 +53,29 @@ carry over between dialogues, and `get_state()` / `set_state()` save the whole r
 The story finishes at the game end set in LoreHub (Export Schema 2.3): the top level's END, or the END of the route
 scope you chose, which then ends the game instead of leaving the scope.
 
+## Debug skip
+
+While testing, skip a dialogue, a route scope or a hub by picking a **path** through it instead of setting variables
+by hand. The player tries every option and route choice from where you are and lists each different way through,
+with what it sets: skipping along a path leaves the variables, played nodes and selected options that path would.
+
+- `LoreHubDialogueBox`: turn on **Debug Skip** (for example `debug_skip = OS.is_debug_build()`) to get a **Skip...**
+  button that opens the path picker.
+- Your own UI: `LoreHubSkipPicker` is a window that does the same for a `LoreHubRunner` or a `LoreHubStoryRunner`.
+  For a story it offers the dialogue being played and each scope and hub around it.
+
+```gdscript
+var picker := LoreHubSkipPicker.new()
+add_child(picker)
+picker.open_for_story(story_runner)  # or picker.open_for_dialogue(runner)
+```
+
+From code: `runner.get_skip_routes()` and `runner.skip(route)`; for stories `story_runner.get_skip_targets()`,
+`story_runner.get_skip_routes(target_id)` and `story_runner.skip(route)`. Skipping a dialogue ends it and the route
+goes on as usual; skipping a scope or hub puts the story where the path leaves it. Paths that end in the same state are
+listed once, a hub dialogue is replayed at most twice on one path, and the search stops after 5000 steps
+(`LoreHubSkipRoute.truncated` says so).
+
 ## Sample project
 
 Open the repo folder in Godot 4.3+ and press Play. `samples/tavern/` is a small game screen built on `LoreHubRunner`
