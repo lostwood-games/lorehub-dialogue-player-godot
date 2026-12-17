@@ -34,4 +34,5 @@ size_flags_horizontal = 0
 text = "Play again"
 
 [node name="LoreHubDialogueBox" parent="." instance=ExtResource("2_box")]
+debug_skip = true
 layout_mode = 1

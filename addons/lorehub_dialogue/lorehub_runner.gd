@@ -36,6 +36,8 @@ signal dialogue_finished
 const _Dialogue := preload("lorehub_dialogue.gd")
 const _Line := preload("lorehub_line.gd")
 const _Choice := preload("lorehub_choice.gd")
+const _SkipRoute := preload("lorehub_skip_route.gd")
+const _SkipRoutes := preload("lorehub_skip_routes.gd")
 
 ## The dialogue being played.
 var dialogue: _Dialogue
@@ -256,6 +258,71 @@ func set_state(state: Dictionary) -> void:
 	var node_id := str(state.get("node_id", ""))
 	_running = node_id != "" and dialogue.has_node_id(node_id)
 	_node_id = node_id if _running else ""
+
+
+## Debug: the ways the rest of this dialogue can go from the node the player is on, as [LoreHubSkipRoute]s. Each
+## route is a path of choices to the dialogue's end and the variables it leaves behind. Pass one to [method skip].
+## [param max_steps] caps how much of the dialogue is explored; see [member LoreHubSkipRoute.truncated].
+func get_skip_routes(max_steps: int = _SkipRoutes.DEFAULT_MAX_STEPS) -> Array:
+	return _SkipRoutes.for_dialogue(self, max_steps)
+
+
+## Debug: ends the dialogue as if the player had taken [param route] from [method get_skip_routes]. Variables,
+## played nodes and selected options are what that path leaves; [signal variable_changed] fires for each variable
+## that changed, then [signal dialogue_finished].
+func skip(route: _SkipRoute) -> void:
+	if route == null or not _running:
+		push_error("LoreHub: skip() needs a route and a running dialogue.")
+		return
+	if route.from_state != _state_key():
+		push_error("LoreHub: the route was found for another point of the dialogue; ask get_skip_routes() again.")
+		return
+	_apply_snapshot(route.state, route.variable_names)
+	_finish()
+
+
+func _snapshot() -> Dictionary:
+	return {
+		"dialogue": dialogue,
+		"values": _values.duplicate(true),
+		"played": _played.duplicate(),
+		"selected": _selected.duplicate(),
+		"node_id": _node_id,
+		"running": _running,
+	}
+
+
+func _restore(snapshot: Dictionary) -> void:
+	dialogue = snapshot.dialogue
+	_values = snapshot.values.duplicate(true)
+	_played = snapshot.played.duplicate()
+	_selected = snapshot.selected.duplicate()
+	_node_id = snapshot.node_id
+	_running = snapshot.running
+
+
+# Restores a snapshot and fires variable_changed for every variable it changes.
+func _apply_snapshot(snapshot: Dictionary, names: Dictionary) -> void:
+	var before := _values.duplicate(true)
+	_restore(snapshot)
+	for id in _values:
+		if not before.has(id) or typeof(before[id]) != typeof(_values[id]) or before[id] != _values[id]:
+			variable_changed.emit(str(names.get(id, id)), _copy(_values[id]))
+
+
+# Everything that decides where the dialogue goes from here, as one string.
+func _state_key() -> String:
+	var values: Array = []
+	var ids := _values.keys()
+	ids.sort()
+	for id in ids:
+		values.append([id, _to_text(_values[id])])
+	var played := _played.keys()
+	played.sort()
+	var selected := _selected.keys()
+	selected.sort()
+	var dialogue_id := dialogue.get_dialogue_id() if dialogue != null else ""
+	return var_to_str([dialogue_id, _node_id, _running, values, played, selected])
 
 
 func _follow(link: Dictionary) -> void:

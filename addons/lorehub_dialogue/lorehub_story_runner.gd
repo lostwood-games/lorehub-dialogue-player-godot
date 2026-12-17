@@ -38,6 +38,8 @@ const _Story := preload("lorehub_story.gd")
 const _Runner := preload("lorehub_runner.gd")
 const _RouteChoice := preload("lorehub_route_choice.gd")
 const _Dialogue := preload("lorehub_dialogue.gd")
+const _SkipRoute := preload("lorehub_skip_route.gd")
+const _SkipRoutes := preload("lorehub_skip_routes.gd")
 
 ## How many route steps one call may take without reaching a dialogue or a choice, so a map that loops from END
 ## back to END can't hang the game.
@@ -203,6 +205,99 @@ func set_state(state: Dictionary) -> void:
 		_choices.append(_choice(str(id), kind, index))
 		index += 1
 	_running = bool(state.get("running", false))
+
+
+## Debug: what can be skipped from where the story is, innermost first: the dialogue being played, then the scope the
+## route is in and each scope around it. Each entry is [code]{"id": typed id, "kind": "dialogue", "scope" or "hub",
+## "name": its name in LoreHub}[/code]. Pass an id to [method get_skip_routes].
+func get_skip_targets() -> Array:
+	var targets: Array = []
+	if not _running:
+		return targets
+	if _dialogue_id != "" and runner.is_running():
+		targets.append({"id": _dialogue_id, "kind": "dialogue", "name": story.get_dialogue_name(_dialogue_id)})
+	var scope := _scope
+	while scope != "":
+		targets.append({"id": scope, "kind": "hub" if story.is_hub(scope) else "scope", "name": story.get_name_of(scope)})
+		scope = story.get_parent_of(scope)
+	return targets
+
+
+## Debug: the ways the route can go through [param target_id], one of [method get_skip_targets]: to the end of the
+## dialogue being played, or until the route leaves the scope or hub (or the story ends inside it). Each
+## [LoreHubSkipRoute] is a path of choices, with the variables it leaves behind. Pass one to [method skip].
+func get_skip_routes(target_id: String, max_steps: int = _SkipRoutes.DEFAULT_MAX_STEPS) -> Array:
+	if not _running:
+		return []
+	if target_id.begins_with("dialogue/"):
+		if target_id != _dialogue_id or not runner.is_running():
+			push_error("LoreHub: %s is not the dialogue being played." % target_id)
+			return []
+		var routes := _SkipRoutes.for_dialogue(runner, max_steps)
+		for route in routes:
+			route.target_id = target_id
+		return routes
+	if not _SkipRoutes.is_within(story, _scope, target_id):
+		push_error("LoreHub: the route is not in %s." % target_id)
+		return []
+	return _SkipRoutes.for_scope(self, target_id, max_steps)
+
+
+## Debug: skips as if the player had taken [param route] from [method get_skip_routes]. Skipping a dialogue ends it
+## and the route goes on from it as usual. Skipping a scope or hub puts the story where that path leaves it: in the
+## next dialogue ([signal dialogue_started] and its first line), at route choices, or finished
+## ([signal story_finished]). [signal LoreHubRunner.variable_changed] fires for each variable that changed.
+func skip(route: _SkipRoute) -> void:
+	if route == null or not _running:
+		push_error("LoreHub: skip() needs a route and a running story.")
+		return
+	if route.target_id.begins_with("dialogue/"):
+		runner.skip(route)
+		return
+	if route.from_state != _state_key():
+		push_error("LoreHub: the route was found for another point of the story; ask get_skip_routes() again.")
+		return
+	runner._apply_snapshot(route.state.runner, route.variable_names)
+	_restore_own(route.state)
+	if not _running:
+		story_finished.emit()
+	else:
+		resume()
+
+
+func _snapshot() -> Dictionary:
+	return {
+		"runner": runner._snapshot(),
+		"scope": _scope,
+		"dialogue_id": _dialogue_id,
+		"last_dialogue_id": _last_dialogue_id,
+		"choices": _choices.duplicate(),
+		"visited": _visited.duplicate(),
+		"running": _running,
+	}
+
+
+func _restore(snapshot: Dictionary) -> void:
+	runner._restore(snapshot.runner)
+	_restore_own(snapshot)
+
+
+func _restore_own(snapshot: Dictionary) -> void:
+	_scope = snapshot.scope
+	_dialogue_id = snapshot.dialogue_id
+	_last_dialogue_id = snapshot.last_dialogue_id
+	_choices = snapshot.choices.duplicate()
+	_visited = snapshot.visited.duplicate()
+	_running = snapshot.running
+	_steps = 0
+
+
+func _state_key() -> String:
+	var visited := _visited.keys()
+	visited.sort()
+	return var_to_str(
+		[runner._state_key(), _scope, _dialogue_id, _choices.map(func(c): return c.id), visited, _running]
+	)
 
 
 func _play(dialogue_id: String) -> void:

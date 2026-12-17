@@ -3,6 +3,15 @@
 All notable changes to LoreHub Dialogue Player for Godot. The version follows the OSF schema version. Each release
 copies its section into the GitHub release notes and the Godot Asset Store changelog.
 
+## 0.3.1
+
+- **Debug skip: pick a path, not variables.** Skip a dialogue, a route scope or a hub while testing. The new
+  `LoreHubSkipPicker` window lists the paths through it (the options and route choices taken, the dialogues played)
+  and what each sets; skipping along one leaves the variables, played nodes and selected options of that path.
+  `LoreHubDialogueBox` gets a `debug_skip` property with a Skip button, and the demo turns it on. API:
+  `LoreHubRunner.get_skip_routes()` / `skip()`, `LoreHubStoryRunner.get_skip_targets()` / `get_skip_routes()` /
+  `skip()`, and `LoreHubSkipRoute`.
+
 ## 0.3.0
 
 Reads LoreHub's Export Schema 2.3.
